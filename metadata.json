@@ -1,0 +1,6 @@
+{
+  "name": "Sunduz Collection",
+  "description": "Sunduz Collection — Official golden, white, ivory, and cream Pakistani boutique for Jewelry, Bags, Gift Boxes, and Fashion Accessories with PKR pricing, Admin Product Management, and a Gemini-powered AI Shopping Assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
