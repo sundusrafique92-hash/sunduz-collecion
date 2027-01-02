@@ -2,17 +2,29 @@ export type ProductCategory =
   | 'Jewelry'
   | 'Bags'
   | 'Gift Boxes'
+  | 'Watches'
   | 'Fashion Accessories';
+
+export type JewelrySubCategory =
+  | 'Bangles'
+  | 'Rings'
+  | 'Locket Sets'
+  | 'Earrings'
+  | 'Bracelets';
 
 export interface Product {
   id: string;
   sku: string;
   name: string;
   category: ProductCategory;
+  subCategory?: JewelrySubCategory;
   pricePkr: number;
   stockQuantity: number;
   description: string;
   imageDataUrl?: string;
+  rating?: number;
+  reviewCount?: number;
+  isBestSeller?: boolean;
   isSample?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -87,4 +99,45 @@ export interface ChatMessage {
   error?: boolean;
 }
 
-export type AppView = 'storefront' | 'admin';
+export type ContactInquiryTopic =
+  | 'General Question'
+  | 'Jewelry & Sizing'
+  | 'Bags & Gift Boxes'
+  | 'Order Status & Delivery'
+  | 'Bridal / Bulk Order'
+  | 'Exchange & Care';
+
+export type ContactMessageStatus = 'New' | 'Read' | 'Replied';
+
+export interface ContactMessage {
+  id: string;
+  createdAt: string;
+  status: ContactMessageStatus;
+  fullName: string;
+  phone: string;
+  email?: string;
+  topic: ContactInquiryTopic;
+  orderId?: string;
+  message: string;
+}
+
+export interface AdminUser {
+  email: string;
+  role: 'admin';
+}
+
+export interface AdminAuthStatus {
+  configured: boolean;
+  setupRequired: boolean;
+  envRequired?: boolean;
+  mode?: 'env' | 'claimed' | 'unconfigured';
+}
+
+export type AppView =
+  | 'storefront'
+  | 'shop'
+  | 'category'
+  | 'wishlist'
+  | 'contact'
+  | 'admin-login'
+  | 'admin';

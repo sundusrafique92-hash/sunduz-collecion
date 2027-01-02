@@ -1,14 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
-import { MessageSquare, PackagePlus, Plus, Search, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MessageCircle, Sparkles } from 'lucide-react';
 import {
   FLAT_SHIPPING_RATE_PKR,
   FREE_SHIPPING_THRESHOLD_PKR,
-  HERO_IMAGE_URL,
-  PRODUCT_CATEGORIES,
+  WHATSAPP_DISPLAY,
+  buildWhatsAppUrl,
 } from './data/catalog';
 import {
+  AdminAuthStatus,
+  AdminUser,
   AppView,
   CartItem,
+  ContactInquiryTopic,
+  ContactMessage,
+  ContactMessageStatus,
   CustomerDetails,
   DemoOrder,
   OrderItemSnapshot,
@@ -20,33 +25,89 @@ import {
 import {
   clearStoreData,
   formatPkr,
+  generateMessageId,
   generateOrderId,
   generateSku,
   loadCart,
+  loadMessages,
   loadOrders,
   loadProducts,
+  loadWishlist,
   resetToSampleProducts,
   saveCart,
+  saveMessages,
   saveOrders,
   saveProducts,
+  saveWishlist,
 } from './utils/storage';
 import { AdminDashboard, ProductFormPayload } from './components/AdminDashboard';
+import { AdminLoginPage } from './components/AdminLoginPage';
 import { AssistantDrawer } from './components/AssistantDrawer';
 import { CartDrawer } from './components/CartDrawer';
+import { CategoryPage } from './components/CategoryPage';
 import { CheckoutModal } from './components/CheckoutModal';
+import { ContactPage } from './components/ContactPage';
 import { Header } from './components/Header';
 import { ProductQuickView } from './components/ProductQuickView';
-import { ProductVisual } from './components/ProductVisual';
+import { StorefrontFooter } from './components/StorefrontFooter';
+import { StorefrontHome } from './components/StorefrontHome';
+
+const CATEGORY_TO_SLUG: Record<ProductCategory, string> = {
+  'Gift Boxes': 'gift-boxes',
+  Jewelry: 'jewelry',
+  Bags: 'bags',
+  Watches: 'watches',
+  'Fashion Accessories': 'accessories',
+};
+
+const SLUG_TO_CATEGORY: Record<string, ProductCategory> = {
+  'gift-boxes': 'Gift Boxes',
+  jewelry: 'Jewelry',
+  bags: 'Bags',
+  watches: 'Watches',
+  accessories: 'Fashion Accessories',
+};
+
+function parseRouteFromPath(pathname: string): {
+  view: AppView;
+  category: ProductCategory | null;
+} {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/admin/login') return { view: 'admin-login', category: null };
+  if (clean === '/admin' || clean.startsWith('/admin/')) {
+    return { view: 'admin', category: null };
+  }
+  if (clean === '/contact') return { view: 'contact', category: null };
+  if (clean === '/shop') return { view: 'shop', category: null };
+  if (clean === '/wishlist') return { view: 'wishlist', category: null };
+  if (clean.startsWith('/collections/')) {
+    const slug = clean.slice('/collections/'.length).toLowerCase();
+    const matched = SLUG_TO_CATEGORY[slug];
+    if (matched) return { view: 'category', category: matched };
+  }
+  return { view: 'storefront', category: null };
+}
 
 export default function App() {
-  const [activeView, setActiveView] = useState<AppView>('storefront');
-  const [adminInitialTab, setAdminInitialTab] = useState<'products' | 'orders'>('products');
-  const [selectedCategory, setSelectedCategory] = useState<'All' | ProductCategory>('All');
+  const initialRoute = useMemo(() => parseRouteFromPath(window.location.pathname), []);
+  const [activeView, setActiveView] = useState<AppView>(initialRoute.view);
+  const [activeCategory, setActiveCategory] = useState<ProductCategory | null>(
+    initialRoute.category,
+  );
+  const [adminInitialTab] = useState<'products' | 'orders' | 'messages'>('products');
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
+  const [adminAuthStatus, setAdminAuthStatus] = useState<AdminAuthStatus | null>(null);
+  const [adminStatusLoading, setAdminStatusLoading] = useState(false);
+  const [adminSessionNotice, setAdminSessionNotice] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
 
   const [products, setProducts] = useState<Product[]>(() => loadProducts());
   const [cart, setCart] = useState<CartItem[]>(() => loadCart());
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => loadWishlist());
   const [orders, setOrders] = useState<DemoOrder[]>(() => loadOrders());
+  const [messages, setMessages] = useState<ContactMessage[]>(() => loadMessages());
 
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
@@ -64,8 +125,16 @@ export default function App() {
   }, [cart]);
 
   useEffect(() => {
+    saveWishlist(wishlistIds);
+  }, [wishlistIds]);
+
+  useEffect(() => {
     saveOrders(orders);
   }, [orders]);
+
+  useEffect(() => {
+    saveMessages(messages);
+  }, [messages]);
 
   useEffect(() => {
     if (!toast) return;
@@ -80,36 +149,208 @@ export default function App() {
     [cart],
   );
 
-  const filteredProducts = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return products.filter((product) => {
-      const matchesCategory =
-        selectedCategory === 'All' || product.category === selectedCategory;
-      const matchesSearch =
-        !query ||
-        product.name.toLowerCase().includes(query) ||
-        product.category.toLowerCase().includes(query) ||
-        product.description.toLowerCase().includes(query);
-      return matchesCategory && matchesSearch;
-    });
-  }, [products, selectedCategory, searchQuery]);
+  const wishlistCount = useMemo(
+    () => wishlistIds.filter((id) => products.some((p) => p.id === id)).length,
+    [wishlistIds, products],
+  );
+
+  const navigateToPath = useCallback((path: string, replace = false) => {
+    if (window.location.pathname !== path) {
+      if (replace) {
+        window.history.replaceState({}, '', path);
+      } else {
+        window.history.pushState({}, '', path);
+      }
+    }
+    const parsed = parseRouteFromPath(path);
+    setActiveView(parsed.view);
+    setActiveCategory(parsed.category);
+  }, []);
+
+  // Sync view with browser back/forward navigation
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseRouteFromPath(window.location.pathname);
+      setActiveView(parsed.view);
+      setActiveCategory(parsed.category);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Guard /admin routes: fetch server status, verify in-memory Bearer token,
+  // and redirect unauthorized visitors immediately to /admin/login.
+  const isAdminArea = activeView === 'admin' || activeView === 'admin-login';
+  useEffect(() => {
+    if (!isAdminArea) return;
+    let cancelled = false;
+
+    const verifyRoute = async () => {
+      setAdminStatusLoading(true);
+      try {
+        const statusRes = await fetch('/api/admin/status', { cache: 'no-store' });
+        const statusCt = statusRes.headers.get('content-type') || '';
+        const statusData = statusCt.includes('application/json')
+          ? ((await statusRes.json().catch(() => null)) as AdminAuthStatus | null)
+          : null;
+        if (!cancelled && statusData) {
+          setAdminAuthStatus(statusData);
+        }
+
+        if (!adminToken) {
+          if (!cancelled) {
+            setAdminUser(null);
+            if (window.location.pathname !== '/admin/login') {
+              window.history.replaceState({}, '', '/admin/login');
+            }
+            setActiveView('admin-login');
+          }
+          return;
+        }
+
+        const meRes = await fetch('/api/admin/me', {
+          headers: { Authorization: `Bearer ${adminToken}` },
+          cache: 'no-store',
+        });
+        if (!meRes.ok) {
+          if (!cancelled) {
+            setAdminToken(null);
+            setAdminUser(null);
+            setAdminSessionNotice('Your session expired. Please sign in again.');
+            window.history.replaceState({}, '', '/admin/login');
+            setActiveView('admin-login');
+          }
+          return;
+        }
+
+        const meData = (await meRes.json().catch(() => ({}))) as { admin?: AdminUser };
+        if (!cancelled && meData.admin) {
+          setAdminUser(meData.admin);
+          setAdminSessionNotice(null);
+          if (window.location.pathname === '/admin/login' || window.location.pathname === '/admin') {
+            window.history.replaceState({}, '', '/admin/dashboard');
+          }
+          setActiveView('admin');
+        }
+      } catch {
+        if (!cancelled && !adminToken) {
+          setAdminUser(null);
+          if (window.location.pathname !== '/admin/login') {
+            window.history.replaceState({}, '', '/admin/login');
+          }
+          setActiveView('admin-login');
+        }
+      } finally {
+        if (!cancelled) setAdminStatusLoading(false);
+      }
+    };
+
+    void verifyRoute();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminArea, adminToken]);
+
+  const verifyAdminAction = async (): Promise<boolean> => {
+    if (!adminToken) {
+      setAdminUser(null);
+      setAdminSessionNotice('Please sign in to perform administrator actions.');
+      navigateToPath('/admin/login', true);
+      return false;
+    }
+    try {
+      const res = await fetch('/api/admin/verify-action', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (!res.ok) {
+        setAdminToken(null);
+        setAdminUser(null);
+        setAdminSessionNotice('Your session expired or was revoked. Please sign in again.');
+        navigateToPath('/admin/login', true);
+        return false;
+      }
+      return true;
+    } catch {
+      showToast('Unable to verify administrator session. Please retry.');
+      return false;
+    }
+  };
+
+  const handleAdminAuthenticated = (token: string, admin: AdminUser) => {
+    setAdminToken(token);
+    setAdminUser(admin);
+    setAdminSessionNotice(null);
+    navigateToPath('/admin/dashboard', true);
+    showToast(`Signed in as ${admin.email}`);
+  };
+
+  const handleAdminLogout = async () => {
+    const token = adminToken;
+    setAdminToken(null);
+    setAdminUser(null);
+    setAdminSessionNotice('You have been securely signed out.');
+    navigateToPath('/admin/login', true);
+    if (token) {
+      try {
+        await fetch('/api/admin/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      } catch {
+        // Token already cleared from React memory
+      }
+    }
+  };
+
+  const handleScrollToSection = useCallback((sectionId: string) => {
+    window.setTimeout(() => {
+      const el = document.getElementById(sectionId);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }, []);
 
   const handleNavigateStorefront = (sectionId?: string) => {
-    setActiveView('storefront');
+    navigateToPath('/');
     if (sectionId) {
-      window.setTimeout(() => {
-        const el = document.getElementById(sectionId);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
+      handleScrollToSection(sectionId);
     } else {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
-  const openAdmin = (tab: 'products' | 'orders' = 'products') => {
-    setAdminInitialTab(tab);
-    setActiveView('admin');
+  const handleOpenShop = () => {
+    navigateToPath('/shop');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectCategoryPage = (category: ProductCategory) => {
+    setSearchQuery('');
+    navigateToPath(`/collections/${CATEGORY_TO_SLUG[category]}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenWishlist = () => {
+    setSearchQuery('');
+    navigateToPath('/wishlist');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openContact = () => {
+    navigateToPath('/contact');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleToggleWishlist = (product: Product) => {
+    setWishlistIds((prev) => {
+      const exists = prev.includes(product.id);
+      if (exists) {
+        showToast(`Removed ${product.name} from wishlist`);
+        return prev.filter((id) => id !== product.id);
+      }
+      showToast(`Saved ${product.name} to wishlist`);
+      return [...prev, product.id];
+    });
   };
 
   const handleAddToCart = (product: Product, quantity = 1) => {
@@ -130,7 +371,7 @@ export default function App() {
         { productId: product.id, quantity: Math.min(product.stockQuantity, quantity) },
       ];
     });
-    showToast(`Added ${product.name} to bag`);
+    showToast(`Added ${product.name} to cart`);
   };
 
   const handleUpdateCartQuantity = (productId: string, quantity: number) => {
@@ -194,7 +435,6 @@ export default function App() {
       paymentMethod: 'Demo Cash on Delivery Request',
     };
 
-    // Reduce stock quantity cleanly for booked items
     const qtyById = new Map(items.map((item) => [item.productId, item.quantity]));
     const updatedProducts = products.map((product) => {
       const ordered = qtyById.get(product.id);
@@ -212,20 +452,26 @@ export default function App() {
     if (clearCart) {
       setCart([]);
     }
-    showToast(`Order ${newOrder.id} confirmed & saved in Admin`);
+    showToast(`Order ${newOrder.id} confirmed`);
     return newOrder;
   };
 
   const handleUpdateOrderStatus = (orderId: string, status: OrderStatus) => {
-    setOrders((prev) =>
-      prev.map((order) => (order.id === orderId ? { ...order, status } : order)),
-    );
-    showToast(`Updated ${orderId} to ${status}`);
+    void verifyAdminAction().then((ok) => {
+      if (!ok) return;
+      setOrders((prev) =>
+        prev.map((order) => (order.id === orderId ? { ...order, status } : order)),
+      );
+      showToast(`Updated ${orderId} to ${status}`);
+    });
   };
 
   const handleDeleteOrder = (orderId: string) => {
-    setOrders((prev) => prev.filter((order) => order.id !== orderId));
-    showToast(`Removed order ${orderId}`);
+    void verifyAdminAction().then((ok) => {
+      if (!ok) return;
+      setOrders((prev) => prev.filter((order) => order.id !== orderId));
+      showToast(`Removed order ${orderId}`);
+    });
   };
 
   const handleSaveProduct = (
@@ -257,13 +503,18 @@ export default function App() {
       nextProducts = [newProduct, ...products];
     }
 
+    if (!adminToken) {
+      setAdminSessionNotice('Please sign in to modify products.');
+      navigateToPath('/admin/login', true);
+      return { ok: false, error: 'Administrator authentication required.' };
+    }
+
     const persist = saveProducts(nextProducts);
     if (!persist.ok) {
       return persist;
     }
 
     setProducts(nextProducts);
-    // Keep cart quantities within updated stock if edited down
     if (editingId) {
       setCart((prev) =>
         prev
@@ -276,452 +527,239 @@ export default function App() {
       );
     }
 
+    void verifyAdminAction();
     showToast(editingId ? `Updated ${payload.name}` : `Added ${payload.name}`);
     return { ok: true };
   };
 
   const handleDeleteProduct = (productId: string) => {
-    const nextProducts = products.filter((p) => p.id !== productId);
-    setProducts(nextProducts);
-    saveProducts(nextProducts);
-    setCart((prev) => prev.filter((item) => item.productId !== productId));
-    showToast('Deleted product from catalog');
+    void verifyAdminAction().then((ok) => {
+      if (!ok) return;
+      const nextProducts = products.filter((p) => p.id !== productId);
+      setProducts(nextProducts);
+      saveProducts(nextProducts);
+      setCart((prev) => prev.filter((item) => item.productId !== productId));
+      setWishlistIds((prev) => prev.filter((id) => id !== productId));
+      showToast('Deleted product from catalog');
+    });
+  };
+
+  const handleSubmitContactMessage = (payload: {
+    fullName: string;
+    phone: string;
+    email?: string;
+    topic: ContactInquiryTopic;
+    orderId?: string;
+    message: string;
+  }): ContactMessage => {
+    const newMsg: ContactMessage = {
+      id: generateMessageId(messages.map((m) => m.id)),
+      createdAt: new Date().toISOString(),
+      status: 'New',
+      ...payload,
+    };
+    setMessages((prev) => [newMsg, ...prev]);
+    showToast(`Message ${newMsg.id} received`);
+    return newMsg;
+  };
+
+  const handleUpdateMessageStatus = (messageId: string, status: ContactMessageStatus) => {
+    void verifyAdminAction().then((ok) => {
+      if (!ok) return;
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, status } : m)),
+      );
+      showToast(`Marked ${messageId} as ${status}`);
+    });
+  };
+
+  const handleDeleteMessage = (messageId: string) => {
+    void verifyAdminAction().then((ok) => {
+      if (!ok) return;
+      setMessages((prev) => prev.filter((m) => m.id !== messageId));
+      showToast(`Removed message ${messageId}`);
+    });
   };
 
   const handleClearAllData = () => {
-    clearStoreData();
-    setProducts([]);
-    setOrders([]);
-    setCart([]);
-    showToast('Cleared all saved products and orders');
+    void verifyAdminAction().then((ok) => {
+      if (!ok) return;
+      clearStoreData();
+      setProducts([]);
+      setOrders([]);
+      setCart([]);
+      setMessages([]);
+      setWishlistIds([]);
+      showToast('Cleared all saved products, orders, and messages');
+    });
   };
 
   const handleRestoreSamples = () => {
-    const restored = resetToSampleProducts();
-    setProducts(restored);
-    showToast('Restored 9 sample products (editable PKR)');
+    void verifyAdminAction().then((ok) => {
+      if (!ok) return;
+      const restored = resetToSampleProducts();
+      setProducts(restored);
+      showToast(`Restored ${restored.length} curated sample products`);
+    });
   };
 
-  const handleAskAboutProduct = (product: Product) => {
-    setAssistantPrompt(
-      `Tell me about "${product.name}" (${formatPkr(product.pricePkr)}, ${product.category}, ${product.stockQuantity} in stock) and help me book an order if I want it.`,
-    );
+  const handleOpenAssistant = (prompt?: string) => {
+    if (prompt) {
+      setAssistantPrompt(prompt);
+    }
     setAssistantOpen(true);
   };
 
-  return (
-    <div className="min-h-screen bg-white text-[#221c14]">
-      <Header
-        activeView={activeView}
-        cartCount={cartCount}
-        onNavigateStorefront={handleNavigateStorefront}
-        onOpenAssistant={() => setAssistantOpen(true)}
-        onOpenAdmin={() => openAdmin('products')}
-        onOpenCart={() => setCartOpen(true)}
+  const handleAskAboutProduct = (product: Product) => {
+    handleOpenAssistant(
+      `Tell me about "${product.name}" (${formatPkr(product.pricePkr)}, ${product.category}, ${product.stockQuantity} in stock) and help me book an order if I want it.`,
+    );
+  };
+
+  const handleSocialNotice = (platform: string) => {
+    showToast(`${platform} link is not connected yet — reach us via Contact Us.`);
+  };
+
+  // Completely separate Admin Login & Protected Admin Dashboard routes
+  if (activeView === 'admin-login' || (activeView === 'admin' && (!adminToken || !adminUser))) {
+    return (
+      <AdminLoginPage
+        authStatus={adminAuthStatus}
+        statusLoading={adminStatusLoading}
+        sessionNotice={adminSessionNotice}
+        onAuthenticated={handleAdminAuthenticated}
+        onBackToStore={() => handleNavigateStorefront()}
       />
+    );
+  }
 
-      {activeView === 'storefront' ? (
-        <main>
-          {/* Radiant Official Golden, Ivory & White Editorial Hero */}
-          <section className="relative overflow-hidden border-b border-[#e4cfa0] bg-[#fdfbf6]">
-            <img
-              src={HERO_IMAGE_URL}
-              alt="Sunduz Collection gold necklaces, bangles, pearl earrings, and ivory gift box on sunlit marble"
-              className="absolute inset-0 h-full w-full object-cover object-right"
-            />
-            <div
-              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#fdfbf6] via-[#fdfbf6]/92 to-[#fdfbf6]/12 sm:via-[#fdfbf6]/82"
-              aria-hidden="true"
-            />
-
-            <div className="relative mx-auto flex min-h-[440px] max-w-7xl items-center px-4 py-16 sm:px-6 md:min-h-[520px] lg:px-8 lg:py-24">
-              <div className="max-w-xl">
-                <p className="text-xs font-semibold tracking-[0.18em] text-[#9c7316]">
-                  JEWELRY · BAGS · GIFT BOXES · ACCESSORIES
-                </p>
-                <h1
-                  className="gold-heading mt-4 font-serif text-4xl font-semibold leading-[1.06] tracking-tight sm:text-5xl lg:text-6xl"
-                  style={{ textWrap: 'balance' }}
-                >
-                  Sunduz Collection
-                </h1>
-                <p className="mt-4 max-w-md text-sm leading-relaxed text-[#4a4134] sm:text-base">
-                  Refined jewelry, evening bags, keepsake gift boxes, and fashion accessories across Pakistan—priced in PKR with a Gemini-powered AI shopping assistant and easy order booking.
-                </p>
-
-                <div className="mt-8 flex flex-wrap items-center gap-4">
-                  <button
-                    type="button"
-                    onClick={() => handleNavigateStorefront('collection')}
-                    className="gold-btn min-h-[44px] px-7 text-xs font-semibold tracking-wider whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c99d28]"
-                  >
-                    Shop Collection
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAssistantOpen(true)}
-                    className="gold-outline-btn inline-flex min-h-[44px] items-center gap-2 px-6 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0"
-                  >
-                    <MessageSquare className="h-3.5 w-3.5 text-[#b88b1e]" aria-hidden="true" />
-                    Ask AI Assistant
-                  </button>
-                </div>
-
-                <p className="mt-8 text-xs text-[#5f5443]">
-                  Prices in PKR (Rs.) · Sample catalog editable in Admin · Free delivery on Rs. 5,000+
-                </p>
-              </div>
-            </div>
-          </section>
-
-          {/* Collection Catalog Section */}
-          <section
-            id="collection"
-            className="mx-auto max-w-7xl scroll-mt-20 bg-white px-4 py-16 sm:px-6 lg:px-8 lg:py-24"
-          >
-            <div className="flex flex-col justify-between gap-6 border-b border-[#e4cfa0] pb-6 lg:flex-row lg:items-end">
-              <div>
-                <p className="text-xs font-semibold tracking-wide text-[#9c7316]">
-                  Editable Sample Catalog · PKR Storefront
-                </p>
-                <h2 className="gold-heading mt-2 font-serif text-3xl font-semibold sm:text-4xl">
-                  Collection
-                </h2>
-              </div>
-
-              <div className="relative w-full lg:w-72">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#c99d28]"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search products..."
-                  aria-label="Search products"
-                  className="h-10 w-full border border-[#d4af37]/75 bg-[#fdfbf6] pl-9 pr-8 text-sm text-[#221c14] placeholder:text-[#9e917b] focus:border-[#b88b1e] focus:bg-white focus:outline-none"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label="Clear search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5f5443] hover:text-[#221c14]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Category Filter Tabs */}
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-              <div
-                role="tablist"
-                aria-label="Filter products by category"
-                className="flex flex-wrap items-center gap-2"
-              >
-                {(['All', ...PRODUCT_CATEGORIES] as const).map((cat) => {
-                  const isActive = selectedCategory === cat;
-                  const count =
-                    cat === 'All'
-                      ? products.length
-                      : products.filter((p) => p.category === cat).length;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setSelectedCategory(cat)}
-                      className={`min-h-[38px] px-4 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c99d28] ${
-                        isActive
-                          ? 'gold-btn'
-                          : 'border border-[#e4cfa0] bg-[#f7f0e1] text-[#6d4f10] hover:border-[#d4af37] hover:bg-[#efe3c8]'
-                      }`}
-                    >
-                      {cat} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-
-              <p className="text-xs text-[#5f5443] tabular-nums">
-                Showing {filteredProducts.length} of {products.length} products
-              </p>
-            </div>
-
-            {products.length === 0 ? (
-              <div className="mt-10 border border-[#e4cfa0] bg-[#fdfbf6] px-6 py-20 text-center">
-                <PackagePlus className="mx-auto h-9 w-9 text-[#d4af37]" strokeWidth={1.4} aria-hidden="true" />
-                <h3 className="gold-heading mt-4 font-serif text-3xl font-semibold">
-                  Ready for your real products
-                </h3>
-                <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[#5f5443]">
-                  Add your own Jewelry, Bags, Gift Boxes, or Fashion Accessories in PKR inside the Admin Dashboard, or restore the editable sample catalog anytime.
-                </p>
-                <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => openAdmin('products')}
-                    className="gold-btn min-h-[42px] px-6 text-xs font-semibold tracking-wide"
-                  >
-                    Add Your First Product
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRestoreSamples}
-                    className="gold-outline-btn min-h-[42px] px-6 text-xs font-semibold tracking-wide"
-                  >
-                    Restore Sample Products
-                  </button>
-                </div>
-              </div>
-            ) : filteredProducts.length === 0 ? (
-              <div className="mt-10 border border-[#e4cfa0] bg-[#fdfbf6] px-6 py-16 text-center">
-                <p className="gold-heading font-serif text-2xl font-semibold">
-                  No products in {selectedCategory === 'All' ? 'this search' : selectedCategory} yet
-                </p>
-                <p className="mt-2 text-xs text-[#5f5443]">
-                  Try another category filter or add a new product in the Admin Dashboard.
-                </p>
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setSelectedCategory('All');
-                    }}
-                    className="gold-btn px-5 py-2.5 text-xs font-semibold"
-                  >
-                    Show All Products
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openAdmin('products')}
-                    className="gold-outline-btn px-5 py-2.5 text-xs font-semibold"
-                  >
-                    Add Product
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="mt-10 grid grid-cols-1 gap-x-7 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredProducts.map((product) => {
-                  const outOfStock = product.stockQuantity <= 0;
-                  return (
-                    <article
-                      key={product.id}
-                      className="group flex flex-col border border-[#e8d8b5] bg-[#fdfbf6] p-3 transition-shadow hover:border-[#d4af37] hover:shadow-[0_6px_22px_rgba(200,157,40,0.12)]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedProduct(product)}
-                        className="relative aspect-[4/3] w-full overflow-hidden border border-[#efe3c8] bg-white text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c99d28]"
-                      >
-                        <ProductVisual
-                          product={product}
-                          className="transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-                        />
-                      </button>
-
-                      <div className="mt-4 flex flex-1 flex-col px-1 pb-1">
-                        <p className="text-[11px] tracking-wide text-[#5f5443]">
-                          <span className="font-semibold text-[#9c7316]">{product.category}</span>
-                          <span aria-hidden="true" className="mx-1.5 text-[#d4af37]">·</span>
-                          <span className={outOfStock ? 'font-medium text-[#991b1b]' : 'tabular-nums'}>
-                            {outOfStock ? 'Out of Stock' : `${product.stockQuantity} in stock`}
-                          </span>
-                        </p>
-
-                        <div className="mt-1.5 flex items-baseline justify-between gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedProduct(product)}
-                            className="text-left font-serif text-lg font-semibold leading-snug text-[#221c14] transition-colors hover:text-[#8f6814]"
-                          >
-                            {product.name}
-                          </button>
-                          <span className="shrink-0 text-[15px] font-bold text-[#9c7316] tabular-nums">
-                            {formatPkr(product.pricePkr)}
-                          </span>
-                        </div>
-
-                        <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#5f5443]">
-                          {product.description}
-                        </p>
-
-                        <div className="mt-auto flex items-center gap-2 pt-5">
-                          <button
-                            type="button"
-                            disabled={outOfStock}
-                            onClick={() => openDirectBooking(product, 1, 'Direct Buy Now')}
-                            className="gold-btn inline-flex min-h-[40px] flex-1 items-center justify-center px-4 text-xs font-semibold tracking-wide"
-                          >
-                            {outOfStock ? 'Out of Stock' : 'Buy Now'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={outOfStock}
-                            onClick={() => handleAddToCart(product)}
-                            aria-label={`Add ${product.name} to bag`}
-                            className="gold-outline-btn inline-flex min-h-[40px] items-center justify-center gap-1 px-3.5 text-xs font-semibold disabled:opacity-50"
-                          >
-                            <Plus className="h-3.5 w-3.5 text-[#b88b1e]" aria-hidden="true" />
-                            Bag
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* About & Transparent Demo Notice */}
-          <section
-            id="story"
-            className="scroll-mt-20 border-y border-[#e4cfa0] bg-[#f7f0e1]"
-          >
-            <div className="mx-auto grid max-w-7xl grid-cols-1 gap-10 px-4 py-16 sm:px-6 lg:grid-cols-12 lg:items-center lg:gap-16 lg:px-8 lg:py-24">
-              <div className="lg:col-span-7">
-                <p className="text-xs font-semibold tracking-wide text-[#9c7316]">
-                  Sunduz Collection · Pakistan
-                </p>
-                <h2
-                  className="gold-heading mt-3 font-serif text-3xl font-semibold leading-tight sm:text-4xl"
-                  style={{ textWrap: 'balance' }}
-                >
-                  Simple catalog management paired with guided PKR ordering
-                </h2>
-                <p className="mt-4 max-w-xl text-sm leading-relaxed text-[#4a4134]">
-                  Upload photos, enter prices in Pakistani Rupees (Rs.), manage stock quantities, and edit products anytime in the Admin Dashboard. Every change updates both the storefront Collection and the Gemini AI Shopping Assistant immediately.
-                </p>
-                <div className="mt-7 flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={() => openAdmin('products')}
-                    className="gold-btn min-h-[42px] px-6 text-xs font-semibold tracking-wide"
-                  >
-                    Open Product Manager
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openAdmin('orders')}
-                    className="gold-outline-btn min-h-[42px] px-6 text-xs font-semibold tracking-wide"
-                  >
-                    View Orders
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-5 border-t border-[#d4af37]/60 pt-8 text-xs leading-relaxed text-[#4a4134] lg:col-span-5 lg:border-l lg:border-t-0 lg:pl-10 lg:pt-0">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#7c590f]">Pakistani Rupees (PKR)</h3>
-                  <p className="mt-1">
-                    All prices, subtotals, delivery charges ({formatPkr(FLAT_SHIPPING_RATE_PKR)}, free on {formatPkr(FREE_SHIPPING_THRESHOLD_PKR)}+), and orders use PKR formatted as Rs. 1,500.
-                  </p>
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-[#7c590f]">Browser-Local Storage</h3>
-                  <p className="mt-1">
-                    Products, uploaded images, stock counts, and orders are saved safely in your browser&apos;s{' '}
-                    <code className="font-mono text-[11px]">localStorage</code> on this device.
-                  </p>
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-[#7c590f]">No Live Payment or WhatsApp Link</h3>
-                  <p className="mt-1">
-                    Order booking records a demo Cash on Delivery request only. No payment gateway or real WhatsApp sending integration is configured.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-        </main>
-      ) : (
+  if (activeView === 'admin' && adminToken && adminUser) {
+    return (
+      <div className="min-h-screen bg-white text-[#221c14]">
         <AdminDashboard
           initialTab={adminInitialTab}
+          adminEmail={adminUser.email}
           orders={orders}
           products={products}
+          messages={messages}
           onBackToStore={() => handleNavigateStorefront()}
+          onLogout={() => void handleAdminLogout()}
           onUpdateOrderStatus={handleUpdateOrderStatus}
           onDeleteOrder={handleDeleteOrder}
+          onUpdateMessageStatus={handleUpdateMessageStatus}
+          onDeleteMessage={handleDeleteMessage}
           onSaveProduct={handleSaveProduct}
           onDeleteProduct={handleDeleteProduct}
           onRestoreSamples={handleRestoreSamples}
           onClearAllData={handleClearAllData}
         />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-fade-up fixed bottom-5 left-1/2 z-50 -translate-x-1/2 border border-[#d4af37] bg-[#fdfbf6] px-5 py-2.5 text-xs font-semibold text-[#7c590f] shadow-lg whitespace-nowrap"
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-white text-[#221c14]">
+      <Header
+        activeView={activeView}
+        activeCategory={activeCategory}
+        cartCount={cartCount}
+        wishlistCount={wishlistCount}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        onSearchSubmit={handleOpenShop}
+        onNavigateStorefront={handleNavigateStorefront}
+        onOpenShop={handleOpenShop}
+        onSelectCategory={handleSelectCategoryPage}
+        onOpenWishlist={handleOpenWishlist}
+        onOpenContact={openContact}
+        onOpenAssistant={() => handleOpenAssistant()}
+        onOpenCart={() => setCartOpen(true)}
+      />
+
+      {activeView === 'storefront' ? (
+        <StorefrontHome
+          products={products}
+          onOpenShop={handleOpenShop}
+          onSelectCollectionCategory={handleSelectCategoryPage}
+          onOpenAssistant={handleOpenAssistant}
+          onOpenContact={openContact}
+        />
+      ) : activeView === 'shop' || activeView === 'category' || activeView === 'wishlist' ? (
+        <CategoryPage
+          mode={activeView}
+          category={activeCategory ?? undefined}
+          products={products}
+          wishlistIds={wishlistIds}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onToggleWishlist={handleToggleWishlist}
+          onSelectProduct={setSelectedProduct}
+          onAddToCart={(product) => handleAddToCart(product, 1)}
+          onBuyNow={(product) => openDirectBooking(product, 1, 'Direct Buy Now')}
+          onBackHome={() => handleNavigateStorefront()}
+          onOpenShopAll={handleOpenShop}
+          onOpenAssistant={() => handleOpenAssistant()}
+          onOpenContact={openContact}
+        />
+      ) : (
+        <ContactPage
+          onBackToStore={() => handleNavigateStorefront()}
+          onOpenAssistant={() => handleOpenAssistant()}
+          onSubmitMessage={handleSubmitContactMessage}
+        />
       )}
 
-      {/* Bright Ivory & Golden Footer */}
-      <footer className="border-t border-[#d4af37]/60 bg-[#fdfbf6] text-[#4a4134]">
-        <div className="mx-auto flex max-w-7xl flex-col justify-between gap-8 px-4 py-12 sm:px-6 md:flex-row md:items-center lg:px-8">
-          <div className="flex items-start gap-4">
-            <img
-              src="/src/assets/images/sunduz_pure_gold_logo_1798286009945.jpg"
-              alt="Sunduz Collection logo"
-              referrerPolicy="no-referrer"
-              className="h-16 w-20 shrink-0 object-contain mix-blend-multiply"
-            />
-            <div>
-              <p className="gold-heading font-serif text-2xl font-semibold">Sunduz Collection</p>
-              <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[#5f5443]">
-                Pakistan boutique storefront for Jewelry, Bags, Gift Boxes, and Fashion Accessories with a Gemini-powered shopping assistant and PKR order booking.
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-6 text-xs font-semibold text-[#7c590f]">
-            <button
-              type="button"
-              onClick={() => handleNavigateStorefront('collection')}
-              className="hover:text-[#b88b1e]"
-            >
-              Collection
-            </button>
-            <button
-              type="button"
-              onClick={() => setAssistantOpen(true)}
-              className="hover:text-[#b88b1e]"
-            >
-              AI Assistant
-            </button>
-            <button
-              type="button"
-              onClick={() => setCartOpen(true)}
-              className="hover:text-[#b88b1e]"
-            >
-              Shopping Bag
-            </button>
-            <button
-              type="button"
-              onClick={() => openAdmin('products')}
-              className="hover:text-[#b88b1e]"
-            >
-              Admin Dashboard
-            </button>
-          </div>
-        </div>
-        <div className="border-t border-[#e4cfa0] bg-[#f7f0e1]">
-          <div className="mx-auto flex max-w-7xl flex-col justify-between gap-2 px-4 py-4 text-[11px] text-[#5f5443] sm:flex-row sm:px-6 lg:px-8">
-            <span>© 2026 Sunduz Collection · Pakistan (PKR)</span>
-            <span>Free delivery on orders {formatPkr(FREE_SHIPPING_THRESHOLD_PKR)}+ · Saved locally in browser</span>
-          </div>
-        </div>
-      </footer>
+      <StorefrontFooter
+        onNavigateStorefront={handleNavigateStorefront}
+        onSelectCategory={(cat) => {
+          if (cat === 'All') {
+            handleOpenShop();
+          } else {
+            handleSelectCategoryPage(cat);
+          }
+        }}
+        onOpenContact={openContact}
+        onOpenAssistant={() => handleOpenAssistant()}
+        onOpenCart={() => setCartOpen(true)}
+        onSocialNotice={handleSocialNotice}
+      />
+
+      {/* Floating Ivory & Gold WhatsApp Button */}
+      {!assistantOpen && !cartOpen && !checkoutOpen && (
+        <a
+          href={buildWhatsAppUrl(
+            'Assalam-o-Alaikum Sunduz Collection! I would like to inquire about your collection.',
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Chat on WhatsApp (${WHATSAPP_DISPLAY})`}
+          className="gold-outline-btn fixed bottom-5 left-5 z-30 inline-flex min-h-[46px] items-center gap-2 rounded-full bg-[#fdfbf6]/95 px-4 py-2.5 text-xs font-semibold tracking-wide shadow-md backdrop-blur-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c99d28]"
+        >
+          <MessageCircle className="h-4 w-4 text-[#b88b1e]" aria-hidden="true" />
+          <span className="hidden sm:inline">WhatsApp</span>
+        </a>
+      )}
 
       {/* Floating Golden Sunduz AI Assistant Button */}
       {!assistantOpen && !cartOpen && !checkoutOpen && (
         <button
           type="button"
-          onClick={() => setAssistantOpen(true)}
+          onClick={() => handleOpenAssistant()}
           aria-label="Open Sunduz AI Assistant"
-          className="gold-btn fixed bottom-5 right-5 z-30 inline-flex min-h-[48px] items-center gap-2.5 rounded-full px-5 py-2.5 text-xs font-semibold tracking-wide transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c99d28]"
+          className="gold-btn fixed bottom-5 right-5 z-30 inline-flex min-h-[46px] items-center gap-2 rounded-full px-5 py-2.5 text-xs font-semibold tracking-wide focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c99d28]"
         >
-          <Sparkles className="h-4 w-4 text-[#3a2a0a]" aria-hidden="true" />
-          <span>Sunduz AI Assistant</span>
+          <Sparkles className="h-4 w-4 text-[#1f1910]" aria-hidden="true" />
+          <span className="hidden sm:inline">Sunduz AI Assistant</span>
+          <span className="sm:hidden">Assistant</span>
         </button>
       )}
 
@@ -730,7 +768,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="animate-fade-up fixed bottom-5 left-1/2 z-50 -translate-x-1/2 border border-[#d4af37] bg-[#fdfbf6] px-5 py-2.5 text-xs font-semibold text-[#7c590f] shadow-lg whitespace-nowrap"
+          className="animate-fade-up fixed bottom-20 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 truncate border border-[#d4af37] bg-[#fdfbf6] px-5 py-2.5 text-xs font-semibold text-[#7c590f] shadow-lg sm:bottom-5"
         >
           {toast}
         </div>
@@ -739,6 +777,8 @@ export default function App() {
       {/* Interactive Drawers & Modals */}
       <ProductQuickView
         product={selectedProduct}
+        isWishlisted={selectedProduct ? wishlistIds.includes(selectedProduct.id) : false}
+        onToggleWishlist={handleToggleWishlist}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={handleAddToCart}
         onBuyNow={(product, qty) => openDirectBooking(product, qty, 'Direct Buy Now')}
@@ -771,7 +811,6 @@ export default function App() {
         products={products}
         onClose={() => setCheckoutOpen(false)}
         onConfirmOrder={handleConfirmOrder}
-        onOpenAdmin={() => openAdmin('orders')}
       />
 
       <AssistantDrawer
@@ -782,7 +821,6 @@ export default function App() {
         onClose={() => setAssistantOpen(false)}
         onAddToCart={(product) => handleAddToCart(product, 1)}
         onConfirmOrder={handleConfirmOrder}
-        onOpenAdminOrders={() => openAdmin('orders')}
         onInspectProduct={(product) => {
           setAssistantOpen(false);
           setSelectedProduct(product);

@@ -38,7 +38,6 @@ interface ChatOrderCardProps {
     clearCart: boolean;
   }) => DemoOrder;
   onOrderConfirmed: (order: DemoOrder) => void;
-  onOpenAdminOrders: () => void;
 }
 
 interface FieldErrors {
@@ -59,7 +58,6 @@ export function ChatOrderCard({
   onClose,
   onConfirmOrder,
   onOrderConfirmed,
-  onOpenAdminOrders,
 }: ChatOrderCardProps) {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [productToAdd, setProductToAdd] = useState('');
@@ -465,7 +463,7 @@ export function ChatOrderCard({
           </dl>
 
           <p className="rounded-md bg-[#f7f0e1] px-2.5 py-2 text-[10px] leading-relaxed text-[#5f5443]">
-            Demo Cash on Delivery request saved locally in the Admin Dashboard. No message is sent through WhatsApp and no online payment is charged.
+            Demo Cash on Delivery request saved locally with a unique Order ID. No message is sent through WhatsApp and no online payment is charged.
           </p>
 
           <div className="flex items-center justify-between gap-2">
@@ -494,7 +492,7 @@ export function ChatOrderCard({
           <div>
             <p className="gold-heading font-serif text-xl font-semibold">Order Confirmed!</p>
             <p className="mt-0.5 text-[11px] text-[#5f5443]">
-              Saved in Admin Dashboard (demo record · no WhatsApp sent)
+              Your demo order request is confirmed (no WhatsApp sent)
             </p>
           </div>
 
@@ -526,18 +524,11 @@ export function ChatOrderCard({
             <strong className="text-[#9c7316] tabular-nums">{formatPkr(confirmedOrder.totalPkr)}</strong>
           </p>
 
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onOpenAdminOrders}
-              className="gold-outline-btn inline-flex h-8 flex-1 items-center justify-center rounded-md px-3 text-[11px] font-semibold"
-            >
-              View in Admin
-            </button>
+          <div className="pt-1">
             <button
               type="button"
               onClick={onClose}
-              className="gold-btn inline-flex h-8 flex-1 items-center justify-center rounded-md px-3 text-[11px] font-semibold"
+              className="gold-btn inline-flex h-8 w-full items-center justify-center rounded-md px-4 text-[11px] font-semibold"
             >
               Done
             </button>

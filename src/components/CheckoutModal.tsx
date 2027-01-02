@@ -28,7 +28,6 @@ interface CheckoutModalProps {
     source: OrderSource;
     clearCart: boolean;
   }) => DemoOrder;
-  onOpenAdmin: () => void;
 }
 
 interface FieldErrors {
@@ -50,7 +49,6 @@ export function CheckoutModal({
   products,
   onClose,
   onConfirmOrder,
-  onOpenAdmin,
 }: CheckoutModalProps) {
   const [step, setStep] = useState<CheckoutStep>('form');
   const [selectedProductId, setSelectedProductId] = useState<string>('');
@@ -144,7 +142,7 @@ export function CheckoutModal({
 
     if (mode === 'direct') {
       if (!selectedDirectProduct) {
-        errors.product = 'Please add a product in the Admin Dashboard first.';
+        errors.product = 'No products are currently available for booking.';
       } else if (selectedDirectProduct.stockQuantity <= 0) {
         errors.product = 'Selected product is currently out of stock.';
       } else if (!Number.isFinite(quantity) || quantity < 1 || quantity > selectedDirectProduct.stockQuantity) {
@@ -245,7 +243,7 @@ export function CheckoutModal({
                 <div className="flex items-start gap-2.5">
                   <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#b88b1e]" aria-hidden="true" />
                   <p>
-                    <strong className="text-[#7c590f]">Demo Order Booking:</strong> Real WhatsApp messaging and online payments are <strong>not configured</strong>. Confirming saves your order with a unique Order ID inside the Admin Dashboard (<code className="font-mono text-[11px]">localStorage</code>).
+                    <strong className="text-[#7c590f]">Demo Order Booking:</strong> Real WhatsApp messaging and online payments are <strong>not configured</strong>. Confirming records your order with a unique Order ID locally on this device.
                   </p>
                 </div>
               </div>
@@ -253,7 +251,7 @@ export function CheckoutModal({
               {mode === 'direct' ? (
                 products.length === 0 ? (
                   <div className="border border-[#e4cfa0] bg-[#fdfbf6] p-5 text-center text-xs text-[#5f5443]">
-                    No products have been added yet. Please add a real product in the Admin Dashboard before booking an order.
+                    No products are currently available to book. Please check back shortly.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-4 border-b border-[#f0e5cc] pb-5 sm:grid-cols-4">
@@ -533,7 +531,7 @@ export function CheckoutModal({
               </div>
 
               <div className="border border-[#e4cfa0] bg-[#f7f0e1] p-4 text-xs leading-relaxed text-[#4a4134]">
-                <strong className="text-[#7c590f]">Important:</strong> Confirming saves this demo order in the Admin Dashboard inside your browser&apos;s <code className="font-mono text-[11px]">localStorage</code>. No message is sent through WhatsApp and no online payment is processed.
+                <strong className="text-[#7c590f]">Important:</strong> Confirming records this demo Cash on Delivery order locally with a unique Order ID. No message is sent through WhatsApp and no online payment is processed.
               </div>
             </div>
           )}
@@ -573,7 +571,7 @@ export function CheckoutModal({
                 <strong className="font-bold text-[#9c7316] tabular-nums">
                   {formatPkr(confirmedOrder.totalPkr)}
                 </strong>{' '}
-                has been saved in the <strong>Admin Dashboard</strong>. No message was sent through WhatsApp and no payment was charged.
+                has been recorded as a <strong>demo order request</strong>. No message was sent through WhatsApp and no payment was charged.
               </p>
 
               <div className="mx-auto mt-6 max-w-md border border-[#e4cfa0] bg-[#fdfbf6] p-4 text-left text-xs text-[#4a4134]">
@@ -639,21 +637,11 @@ export function CheckoutModal({
           )}
 
           {step === 'confirmed' && (
-            <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenAdmin();
-                }}
-                className="gold-outline-btn min-h-[42px] px-5 text-xs font-semibold"
-              >
-                View in Admin Dashboard
-              </button>
+            <div className="flex w-full justify-end">
               <button
                 type="button"
                 onClick={onClose}
-                className="gold-btn min-h-[42px] px-6 text-xs font-semibold"
+                className="gold-btn min-h-[42px] px-7 text-xs font-semibold"
               >
                 Continue Shopping
               </button>

@@ -5,14 +5,19 @@ import {
   ChevronUp,
   Download,
   ImagePlus,
+  LogOut,
   Pencil,
   RotateCcw,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
-import { PRODUCT_CATEGORIES } from '../data/catalog';
+import { JEWELRY_SUBCATEGORIES, PRODUCT_CATEGORIES } from '../data/catalog';
 import {
+  ContactMessage,
+  ContactMessageStatus,
   DemoOrder,
+  JewelrySubCategory,
   OrderStatus,
   Product,
   ProductCategory,
@@ -24,6 +29,7 @@ import { ProductVisual } from './ProductVisual';
 export interface ProductFormPayload {
   name: string;
   category: ProductCategory;
+  subCategory?: JewelrySubCategory;
   pricePkr: number;
   stockQuantity: number;
   description: string;
@@ -31,12 +37,17 @@ export interface ProductFormPayload {
 }
 
 interface AdminDashboardProps {
-  initialTab?: 'products' | 'orders';
+  initialTab?: 'products' | 'orders' | 'messages';
+  adminEmail: string;
   orders: DemoOrder[];
   products: Product[];
+  messages: ContactMessage[];
   onBackToStore: () => void;
+  onLogout: () => void;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
   onDeleteOrder: (orderId: string) => void;
+  onUpdateMessageStatus: (messageId: string, status: ContactMessageStatus) => void;
+  onDeleteMessage: (messageId: string) => void;
   onSaveProduct: (payload: ProductFormPayload, editingId?: string) => { ok: boolean; error?: string };
   onDeleteProduct: (productId: string) => void;
   onRestoreSamples: () => void;
@@ -54,17 +65,22 @@ const STATUS_STYLES: Record<OrderStatus, string> = {
 
 export function AdminDashboard({
   initialTab = 'products',
+  adminEmail,
   orders,
   products,
+  messages,
   onBackToStore,
+  onLogout,
   onUpdateOrderStatus,
   onDeleteOrder,
+  onUpdateMessageStatus,
+  onDeleteMessage,
   onSaveProduct,
   onDeleteProduct,
   onRestoreSamples,
   onClearAllData,
 }: AdminDashboardProps) {
-  const [activeTab, setActiveTab] = useState<'products' | 'orders'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'products' | 'orders' | 'messages'>(initialTab);
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -73,6 +89,7 @@ export function AdminDashboard({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<ProductCategory>('Jewelry');
+  const [subCategory, setSubCategory] = useState<JewelrySubCategory | ''>('');
   const [priceInput, setPriceInput] = useState('');
   const [stockInput, setStockInput] = useState('1');
   const [description, setDescription] = useState('');
@@ -99,6 +116,7 @@ export function AdminDashboard({
     setEditingId(null);
     setName('');
     setCategory('Jewelry');
+    setSubCategory('');
     setPriceInput('');
     setStockInput('1');
     setDescription('');
@@ -111,6 +129,7 @@ export function AdminDashboard({
     setEditingId(product.id);
     setName(product.name);
     setCategory(product.category);
+    setSubCategory(product.subCategory ?? '');
     setPriceInput(String(product.pricePkr));
     setStockInput(String(product.stockQuantity));
     setDescription(product.description);
@@ -166,6 +185,7 @@ export function AdminDashboard({
       {
         name: name.trim(),
         category,
+        subCategory: category === 'Jewelry' && subCategory ? subCategory : undefined,
         pricePkr: Math.round(numericPrice),
         stockQuantity: numericStock,
         description: description.trim(),
@@ -213,15 +233,29 @@ export function AdminDashboard({
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Back to Storefront
           </button>
-          <h1 className="gold-heading mt-3 font-serif text-3xl font-semibold sm:text-4xl">
-            Admin Dashboard
-          </h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="gold-heading mt-3 font-serif text-3xl font-semibold sm:text-4xl">
+              Admin Dashboard
+            </h1>
+            <span className="mt-3 inline-flex items-center gap-1.5 border border-[#e4cfa0] bg-[#fdfbf6] px-2.5 py-1 text-[11px] font-medium text-[#7c590f]">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#b88b1e]" aria-hidden="true" />
+              {adminEmail}
+            </span>
+          </div>
           <p className="mt-1 text-sm text-[#5f5443]">
-            Manage real products in PKR (Rs.), upload photos, track stock, and review customer orders.
+            Manage real products in PKR (Rs.), upload photos, track stock, and review customer orders and messages.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onLogout}
+            className="inline-flex min-h-[40px] items-center gap-2 border border-[#d4af37] bg-[#1f1910] px-4 text-xs font-semibold text-[#e7c96f] transition-colors hover:bg-[#2e2517]"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            Logout
+          </button>
           <button
             type="button"
             onClick={onRestoreSamples}
@@ -334,6 +368,17 @@ export function AdminDashboard({
           }`}
         >
           Orders ({orders.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('messages')}
+          className={`px-5 py-3 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'messages'
+              ? 'border-b-2 border-[#d4af37] text-[#8f6814]'
+              : 'border-b-2 border-transparent text-[#5f5443] hover:text-[#8f6814]'
+          }`}
+        >
+          Messages ({messages.length})
         </button>
       </div>
 
@@ -459,7 +504,11 @@ export function AdminDashboard({
                 <select
                   id="prod-cat"
                   value={category}
-                  onChange={(e) => setCategory(e.target.value as ProductCategory)}
+                  onChange={(e) => {
+                    const next = e.target.value as ProductCategory;
+                    setCategory(next);
+                    if (next !== 'Jewelry') setSubCategory('');
+                  }}
                   className="mt-1 h-10 w-full border border-[#d4af37]/75 bg-white px-2.5 text-sm text-[#221c14] focus:border-[#b88b1e] focus:outline-none"
                 >
                   {PRODUCT_CATEGORIES.map((cat) => (
@@ -469,6 +518,27 @@ export function AdminDashboard({
                   ))}
                 </select>
               </div>
+
+              {category === 'Jewelry' && (
+                <div>
+                  <label htmlFor="prod-subcat" className="block text-xs font-semibold text-[#221c14]">
+                    Jewelry Section (optional)
+                  </label>
+                  <select
+                    id="prod-subcat"
+                    value={subCategory}
+                    onChange={(e) => setSubCategory(e.target.value as JewelrySubCategory | '')}
+                    className="mt-1 h-10 w-full border border-[#d4af37]/75 bg-white px-2.5 text-sm text-[#221c14] focus:border-[#b88b1e] focus:outline-none"
+                  >
+                    <option value="">Auto-detect from name</option>
+                    {JEWELRY_SUBCATEGORIES.map((sub) => (
+                      <option key={sub} value={sub}>
+                        {sub === 'Locket Sets' ? 'Necklace & Locket Sets' : sub}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -698,6 +768,94 @@ export function AdminDashboard({
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {activeTab === 'messages' && (
+        <section className="mt-6">
+          {messages.length === 0 ? (
+            <div className="border border-[#e4cfa0] bg-[#fdfbf6] px-6 py-16 text-center">
+              <p className="gold-heading font-serif text-2xl font-semibold">No contact messages yet</p>
+              <p className="mt-2 text-xs text-[#5f5443]">
+                Inquiries submitted through the Contact Us page will appear here with their reference number.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {messages.map((msg) => {
+                const dateLabel = new Date(msg.createdAt).toLocaleString('en-PK', {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                });
+                return (
+                  <article
+                    key={msg.id}
+                    className="border border-[#e4cfa0] bg-[#fdfbf6] p-5 transition-colors hover:border-[#d4af37]"
+                  >
+                    <div className="flex flex-col justify-between gap-4 border-b border-[#efe3c8] pb-4 sm:flex-row sm:items-start">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-semibold text-[#221c14]">
+                            {msg.id}
+                          </span>
+                          <span className="border border-[#e4cfa0] bg-[#f7f0e1] px-2 py-0.5 text-[11px] font-medium text-[#7c590f]">
+                            {msg.topic}
+                          </span>
+                          {msg.orderId && (
+                            <span className="font-mono text-[11px] text-[#8f6814]">
+                              Order: {msg.orderId}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-2 text-sm font-semibold text-[#221c14]">
+                          {msg.fullName}
+                          <span className="ml-2 text-xs font-normal text-[#5f5443] tabular-nums">
+                            {msg.phone}
+                          </span>
+                          {msg.email && (
+                            <span className="ml-2 text-xs font-normal text-[#5f5443]">
+                              · {msg.email}
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[#5f5443]">{dateLabel}</p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <select
+                          aria-label={`Update status for ${msg.id}`}
+                          value={msg.status}
+                          onChange={(e) =>
+                            onUpdateMessageStatus(msg.id, e.target.value as ContactMessageStatus)
+                          }
+                          className="h-9 border border-[#d4af37]/75 bg-white px-2.5 text-xs font-semibold text-[#7c590f] focus:border-[#b88b1e] focus:outline-none"
+                        >
+                          <option value="New">New</option>
+                          <option value="Read">Read</option>
+                          <option value="Replied">Replied</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteMessage(msg.id)}
+                          aria-label={`Delete message ${msg.id}`}
+                          className="flex h-9 w-9 items-center justify-center border border-[#e4cfa0] bg-white text-[#5f5443] hover:border-[#991b1b] hover:text-[#991b1b]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <p
+                      dir="auto"
+                      className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-[#4a4134]"
+                    >
+                      {msg.message}
+                    </p>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>

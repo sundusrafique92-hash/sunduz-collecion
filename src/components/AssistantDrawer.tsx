@@ -36,7 +36,6 @@ interface AssistantDrawerProps {
     source: OrderSource;
     clearCart: boolean;
   }) => DemoOrder;
-  onOpenAdminOrders: () => void;
   onInspectProduct: (product: Product) => void;
 }
 
@@ -74,7 +73,6 @@ export function AssistantDrawer({
   onClose,
   onAddToCart,
   onConfirmOrder,
-  onOpenAdminOrders,
   onInspectProduct,
 }: AssistantDrawerProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
@@ -316,7 +314,7 @@ export function AssistantDrawer({
       {
         id: `confirm-${Date.now()}`,
         role: 'assistant',
-        text: `JazakAllah, ${order.customer.fullName}! Your demo order ${order.id} totaling ${formatPkr(order.totalPkr)} has been confirmed and saved in the Admin Dashboard. (Note: no WhatsApp message or online payment was sent.)`,
+        text: `JazakAllah, ${order.customer.fullName}! Your demo order ${order.id} totaling ${formatPkr(order.totalPkr)} has been confirmed. (Note: no WhatsApp message or online payment was sent.)`,
       },
     ]);
   };
@@ -556,10 +554,6 @@ export function AssistantDrawer({
               onClose={() => setOrderCardOpen(false)}
               onConfirmOrder={onConfirmOrder}
               onOrderConfirmed={handleOrderConfirmed}
-              onOpenAdminOrders={() => {
-                onClose();
-                onOpenAdminOrders();
-              }}
             />
           )}
 
@@ -570,7 +564,7 @@ export function AssistantDrawer({
         <form onSubmit={handleSubmit} className="border-t border-[#e4cfa0] bg-[#fdfbf6] px-3.5 py-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="truncate text-[10px] text-[#5f5443]">
-              Demo orders save locally in Admin (no WhatsApp sent)
+              Demo orders save locally (no WhatsApp sent)
             </span>
             {products.length > 0 && !orderCardOpen && (
               <button
